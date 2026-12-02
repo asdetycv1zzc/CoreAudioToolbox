@@ -7,6 +7,8 @@ include(GNUInstallDirs)
 
 add_library(catb_aac_recovered STATIC)
 add_library(catb::aac::recovered ALIAS catb_aac_recovered)
+find_package(Threads REQUIRED)
+target_link_libraries(catb_aac_recovered PUBLIC Threads::Threads)
 
 add_subdirectory(src/analysis)
 add_subdirectory(src/bitstream)

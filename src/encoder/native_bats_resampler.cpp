@@ -7,7 +7,10 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <stdexcept>
+#include <utility>
 
 namespace catb::aac::recovered {
 namespace {
@@ -92,14 +95,20 @@ double BesselI0(const double value)
 #endif
 }
 
-std::vector<float> BuildPhaseTable(const std::size_t taps, const double cutoff)
+const std::vector<float>& GetBatsKaiserWindow(const std::size_t windowLength)
 {
-    const std::size_t length = taps * kPhases;
-    const std::size_t windowLength = length - 1;
+    // Native 5A2280 retains windows by count and attenuation; BATS fixes attenuation at 120.
+    static std::mutex mutex;
+    static std::map<std::size_t, std::vector<float>> windows;
+    const std::lock_guard<std::mutex> lock(mutex);
+    const auto existing = windows.find(windowLength);
+    if (existing != windows.end())
+        return existing->second;
+
     const double windowCenter = static_cast<double>((windowLength - 1) >> 1);
     const double beta = MultiplyFloat64(SubtractFloat64(120.0, 8.7), 0.1102);
     const double inverseBessel = DivideFloat64(1.0, BesselI0(beta));
-    std::vector<float> window(length, 0.0f);
+    std::vector<float> window(windowLength + 1, 0.0f);
     for (std::size_t index = 0; index < windowLength; ++index) {
         const double ratio = DivideFloat64(SubtractFloat64(
             static_cast<double>(index), windowCenter), windowCenter);
@@ -108,6 +117,13 @@ std::vector<float> BuildPhaseTable(const std::size_t taps, const double cutoff)
         window[index + 1] = static_cast<float>(MultiplyFloat64(
             BesselI0(argument), inverseBessel));
     }
+    return windows.emplace(windowLength, std::move(window)).first->second;
+}
+
+std::vector<float> BuildPhaseTable(const std::size_t taps, const double cutoff)
+{
+    const std::size_t length = taps * kPhases;
+    const auto& window = GetBatsKaiserWindow(length - 1);
 
     const double center = MultiplyFloat64(static_cast<double>(length), 0.5);
     const double angularStep = DivideFloat64(kPi, static_cast<double>(kPhases));
