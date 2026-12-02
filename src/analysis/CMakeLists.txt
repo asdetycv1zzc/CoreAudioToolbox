@@ -1,0 +1,21 @@
+target_sources(catb_aac_recovered PRIVATE
+    analysis_window.cpp
+    analysis_transform.cpp
+    analysis_initialization.cpp
+    analysis_state.cpp
+    analysis_input.cpp
+    analysis_channel_processing.cpp
+    analysis_source_planes.cpp
+    analysis_primitives.cpp
+    analysis_primitives_six.cpp
+    analysis_tables.cpp
+    backend_zero_permutation.cpp
+    backend_zero_butterfly.cpp
+    backend_zero_tables.cpp
+    backend_zero_plan.cpp
+    backend_zero_runtime.cpp
+    backend_six_runtime.cpp
+    backend_intermediate_runtime.cpp
+    transform_stages.cpp
+    transform_plan.cpp
+)

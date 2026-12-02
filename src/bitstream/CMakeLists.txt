@@ -1,0 +1,19 @@
+target_sources(catb_aac_recovered PRIVATE
+    aac_bitstream_defaults.cpp
+    adts_header.cpp
+    bit_writer.cpp
+    bit_stream_operations.cpp
+    bit_reservoir.cpp
+    bitstream_encoder_state.cpp
+    channel_elements.cpp
+    channel_syntax.cpp
+    channel_syntax_tables.cpp
+    escape_cost.cpp
+    frame_assembly.cpp
+    frame_budget.cpp
+    grouped_values.cpp
+    grouped_spectral.cpp
+    table_kernels.cpp
+    spectral_codes.cpp
+    native_tables.cpp
+)
