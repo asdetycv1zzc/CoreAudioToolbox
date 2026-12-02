@@ -815,6 +815,13 @@ std::uint64_t ComputePsychoacousticBlockValues(
     const auto pointerAt = [](const void* base, std::size_t offset) noexcept {
         return loadAt<void*>(base, offset);
     };
+#if FLT_EVAL_METHOD == 0
+    // Native 403380 keeps these unfused binary32 operations in registers.
+    const auto add = [](float left, float right) noexcept { return left + right; };
+    const auto subtract = [](float left, float right) noexcept { return left - right; };
+    const auto multiply = [](float left, float right) noexcept { return left * right; };
+    const auto divide = [](float left, float right) noexcept { return left / right; };
+#else
     const auto add = [](float left, float right) noexcept {
         return addFloat32(left, right);
     };
@@ -827,6 +834,7 @@ std::uint64_t ComputePsychoacousticBlockValues(
     const auto divide = [](float left, float right) noexcept {
         return divideFloat32(left, right);
     };
+#endif
     const auto maximum = [](float left, float right) noexcept {
         return orderedMaximumSecondOnEqual(left, right);
     };
