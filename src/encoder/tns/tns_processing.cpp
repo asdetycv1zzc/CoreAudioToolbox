@@ -633,11 +633,24 @@ void normalizeSpectrumHighQualityPacked(
     }
     float maximum = 0.0f;
     for (std::int32_t index = count; index-- > 0;) {
+#if FLT_EVAL_METHOD == 0
+        // Native 3FF410 adds the prior states before each separately rounded product.
+        const float scaled = destination[index] * inputScale;
+        const float product0 = states[0] * 0.0f;
+        const float product1 = states[1] * beta;
+        const float product2 = states[2] * beta;
+        const float product3 = states[3] * beta;
+        const float next0 = scaled + product0;
+        const float next1 = states[0] + product1;
+        const float next2 = states[1] + product2;
+        const float next3 = states[2] + product3;
+#else
         const float scaled = multiply(destination[index], inputScale);
         const float next0 = add(scaled, multiply(states[0], 0.0f));
         const float next1 = add(states[0], multiply(states[1], beta));
         const float next2 = add(states[1], multiply(states[2], beta));
         const float next3 = add(states[2], multiply(states[3], beta));
+#endif
         states[0] = next0;
         states[1] = next1;
         states[2] = next2;
