@@ -1,5 +1,6 @@
 #include "analysis_input.h"
 
+#include <cfloat>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -262,6 +263,11 @@ void appendRing(AnalysisInputRing& ring, const float* source,
 void filterFourTapPacked(const float* source, float* destination, std::uint32_t count,
                          float* delay, const float* coefficients) noexcept
 {
+#if FLT_EVAL_METHOD == 0
+    // Keep the native binary32 rounding points without forcing memory traffic.
+    const auto add = [](float first, float second) noexcept { return first + second; };
+    const auto multiply = [](float first, float second) noexcept { return first * second; };
+#endif
     if (count == 0)
         return;
     float carry[4];
