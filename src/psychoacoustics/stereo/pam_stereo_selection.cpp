@@ -3,6 +3,7 @@
 #include "psychoacoustic_grouping.h"
 #include "detail/portable_numeric.h"
 
+#include <cfloat>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -357,6 +358,20 @@ float normalizedCorrelationPacked(const float* first, const float* second,
     return _mm_cvtss_f32(_mm_mul_ps(
         _mm_mul_ps(_mm_rsqrt_ps(b), _mm_rsqrt_ps(a)), products));
 #endif
+    const auto add = [](float first, float second) noexcept {
+#if FLT_EVAL_METHOD == 0
+        return first + second;
+#else
+        return addF(first, second);
+#endif
+    };
+    const auto multiply = [](float first, float second) noexcept {
+#if FLT_EVAL_METHOD == 0
+        return first * second;
+#else
+        return mulF(first, second);
+#endif
+    };
     float epsilon[4];
     std::memcpy(epsilon, bindings.staticData->vectorFB10, sizeof(epsilon));
     float firstSum[4]{};
@@ -364,26 +379,26 @@ float normalizedCorrelationPacked(const float* first, const float* second,
     float productSum[4]{};
     for (std::int32_t index = begin; index < end; index += 4) {
         for (int lane = 0; lane < 4; ++lane) {
-            const float a = addF(first[index + lane], epsilon[lane]);
-            const float b = addF(second[index + lane], epsilon[lane]);
-            const float sqrtA = mulF(detail::ReciprocalSquareRootEstimateFloat32(a), a);
-            const float sqrtB = mulF(detail::ReciprocalSquareRootEstimateFloat32(b), b);
-            firstSum[lane] = addF(firstSum[lane], a);
-            secondSum[lane] = addF(secondSum[lane], b);
-            productSum[lane] = addF(productSum[lane], mulF(sqrtB, sqrtA));
+            const float a = add(first[index + lane], epsilon[lane]);
+            const float b = add(second[index + lane], epsilon[lane]);
+            const float sqrtA = multiply(detail::ReciprocalSquareRootEstimateFloat32(a), a);
+            const float sqrtB = multiply(detail::ReciprocalSquareRootEstimateFloat32(b), b);
+            firstSum[lane] = add(firstSum[lane], a);
+            secondSum[lane] = add(secondSum[lane], b);
+            productSum[lane] = add(productSum[lane], multiply(sqrtB, sqrtA));
         }
     }
     float foldedFirst[4], foldedSecond[4], foldedProducts[4];
     for (int lane = 0; lane < 4; ++lane) {
-        foldedFirst[lane] = addF(firstSum[lane], firstSum[(lane + 1) & 3]);
-        foldedSecond[lane] = addF(secondSum[lane], secondSum[(lane + 1) & 3]);
-        foldedProducts[lane] = addF(productSum[lane], productSum[(lane + 1) & 3]);
+        foldedFirst[lane] = add(firstSum[lane], firstSum[(lane + 1) & 3]);
+        foldedSecond[lane] = add(secondSum[lane], secondSum[(lane + 1) & 3]);
+        foldedProducts[lane] = add(productSum[lane], productSum[(lane + 1) & 3]);
     }
-    const float a = addF(foldedFirst[2], foldedFirst[0]);
-    const float b = addF(foldedSecond[2], foldedSecond[0]);
-    const float products = addF(foldedProducts[2], foldedProducts[0]);
-    return mulF(mulF(detail::ReciprocalSquareRootEstimateFloat32(b),
-                     detail::ReciprocalSquareRootEstimateFloat32(a)), products);
+    const float a = add(foldedFirst[2], foldedFirst[0]);
+    const float b = add(foldedSecond[2], foldedSecond[0]);
+    const float products = add(foldedProducts[2], foldedProducts[0]);
+    return multiply(multiply(detail::ReciprocalSquareRootEstimateFloat32(b),
+                             detail::ReciprocalSquareRootEstimateFloat32(a)), products);
 }
 
 float normalizedCorrelation(const float* const first,
