@@ -138,8 +138,13 @@ float sumBackendSixModeOne(const float* source, std::uint32_t count) noexcept
         if (prefix > count)
             prefix = count;
         float prefixSum = 0.0f;
-        for (std::uint32_t index = 0; index < prefix; ++index)
+        for (std::uint32_t index = 0; index < prefix; ++index) {
+#if FLT_EVAL_METHOD == 0
+            prefixSum = prefixSum + source[index];
+#else
             prefixSum = addFloat32(prefixSum, source[index]);
+#endif
+        }
         totals[0] = static_cast<double>(prefixSum);
         source += prefix;
         count -= prefix;
@@ -150,8 +155,14 @@ float sumBackendSixModeOne(const float* source, std::uint32_t count) noexcept
     }
     accumulateBackendSixSumBlock(source, count, totals);
     // The four-byte-aligned branch ends with VHADDPD, then adds its halves.
+#if FLT_EVAL_METHOD == 0
+    const double first = totals[0] + totals[1];
+    const double second = totals[2] + totals[3];
+    return static_cast<float>(first + second);
+#else
     return static_cast<float>(addFloat64(addFloat64(totals[0], totals[1]),
                                         addFloat64(totals[2], totals[3])));
+#endif
 }
 
 constexpr std::uint32_t kEncodedFloatWords[64] = {
