@@ -28,6 +28,46 @@ constexpr double kPi = 0x1.921fb54442d18p+1;
 double BesselI0(const double value)
 {
     const double magnitude = std::fabs(value);
+#if FLT_EVAL_METHOD == 0
+    // Binary64 evaluation retains each unfused native rounding point.
+    if (magnitude < 3.75) {
+        const double ratio = value / 3.75;
+        const double square = ratio * ratio;
+        double product = square * 0.0045813;
+        double result = product + 0.0360768;
+        product = result * square;
+        result = product + 0.2659732;
+        product = result * square;
+        result = product + 1.2067492;
+        product = result * square;
+        result = product + 3.0899424;
+        product = result * square;
+        result = product + 3.5156229;
+        product = result * square;
+        return product + 1.0;
+    }
+    const double ratio = 3.75 / magnitude;
+    const double exponential = std::exp(magnitude);
+    const double root = std::sqrt(magnitude);
+    const double factor = exponential / root;
+    double product = ratio * 0.00392377;
+    double result = product - 0.01647633;
+    product = result * ratio;
+    result = product + 0.02635537;
+    product = result * ratio;
+    result = product - 0.02057706;
+    product = result * ratio;
+    result = product + 0.00916281;
+    product = result * ratio;
+    result = product - 0.00157565;
+    product = result * ratio;
+    result = product + 0.00225319;
+    product = result * ratio;
+    result = product + 0.01328592;
+    product = result * ratio;
+    result = product + 0.39894228;
+    return result * factor;
+#else
     if (magnitude < 3.75) {
         const double ratio = DivideFloat64(value, 3.75);
         const double square = MultiplyFloat64(ratio, ratio);
@@ -49,6 +89,7 @@ double BesselI0(const double value)
     result = AddFloat64(MultiplyFloat64(result, ratio), 0.01328592);
     result = AddFloat64(MultiplyFloat64(result, ratio), 0.39894228);
     return MultiplyFloat64(result, factor);
+#endif
 }
 
 std::vector<float> BuildPhaseTable(const std::size_t taps, const double cutoff)
