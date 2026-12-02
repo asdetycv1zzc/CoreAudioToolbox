@@ -728,6 +728,14 @@ void filterSamples(const float* source, std::int32_t count,
                    const float* coefficients, std::int32_t order,
                    float* destination, std::int32_t direction) noexcept
 {
+    const auto addProduct = [](float total, float sample, float coefficient) noexcept {
+#if FLT_EVAL_METHOD == 0
+        const float product = sample * coefficient;
+        return total + product;
+#else
+        return add(total, multiply(sample, coefficient));
+#endif
+    };
     float temporary[48];
     if (direction == 0) {
         const std::int32_t firstCount = order < count ? order : count;
@@ -737,8 +745,8 @@ void filterSamples(const float* source, std::int32_t count,
         for (std::int32_t index = 0; index < firstCount; ++index) {
             float value = temporary[order + index];
             for (std::int32_t coefficient = 0; coefficient < order; ++coefficient)
-                value = add(value, multiply(temporary[index + order - 1 - coefficient],
-                                            coefficients[coefficient]));
+                value = addProduct(value, temporary[index + order - 1 - coefficient],
+                                   coefficients[coefficient]);
             temporary[index] = value;
         }
         const std::int32_t remaining = count - firstCount;
@@ -746,8 +754,8 @@ void filterSamples(const float* source, std::int32_t count,
         for (std::int32_t index = 0; index < remaining; ++index) {
             float value = source[index + order];
             for (std::int32_t coefficient = 0; coefficient < order; ++coefficient)
-                value = add(value, multiply(source[index + order - 1 - coefficient],
-                                            coefficients[coefficient]));
+                value = addProduct(value, source[index + order - 1 - coefficient],
+                                   coefficients[coefficient]);
             destination[index] = temporary[slot];
             temporary[slot] = value;
             ++slot;
@@ -765,8 +773,8 @@ void filterSamples(const float* source, std::int32_t count,
         for (std::int32_t index = 0; index < firstCount; ++index) {
             float value = source[index];
             for (std::int32_t coefficient = 0; coefficient < order; ++coefficient)
-                value = add(value, multiply(source[index + coefficient + 1],
-                                            coefficients[coefficient]));
+                value = addProduct(value, source[index + coefficient + 1],
+                                   coefficients[coefficient]);
             destination[index] = value;
         }
         std::memmove(temporary, source + firstCount,
@@ -776,8 +784,8 @@ void filterSamples(const float* source, std::int32_t count,
             const std::int32_t temporaryIndex = index - firstCount;
             float value = temporary[temporaryIndex];
             for (std::int32_t coefficient = 0; coefficient < order; ++coefficient)
-                value = add(value, multiply(temporary[temporaryIndex + coefficient + 1],
-                                            coefficients[coefficient]));
+                value = addProduct(value, temporary[temporaryIndex + coefficient + 1],
+                                   coefficients[coefficient]);
             destination[index] = value;
         }
     }
