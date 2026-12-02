@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cfenv>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <list>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -169,6 +171,54 @@ std::vector<float> BuildPhaseTable(const std::size_t taps, const double cutoff)
     return result;
 }
 
+std::shared_ptr<const std::vector<float>> GetBatsPhaseTable(
+    const std::size_t taps, const double cutoff)
+{
+    struct Entry {
+        std::size_t taps;
+        double cutoff;
+        int rounding;
+        std::shared_ptr<const std::vector<float>> table;
+    };
+    constexpr std::size_t maximumCachedCoefficients = 2 * 1024 * 1024;
+    constexpr std::size_t maximumCachedTables = 16;
+    static std::mutex mutex;
+    static std::list<Entry> tables;
+    static std::size_t cachedCoefficients = 0;
+    const int rounding = std::fegetround();
+    const auto find = [&] {
+        return std::find_if(tables.begin(), tables.end(), [&](const Entry& entry) {
+            return entry.taps == taps && entry.cutoff == cutoff &&
+                   entry.rounding == rounding;
+        });
+    };
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        const auto existing = find();
+        if (existing != tables.end()) {
+            tables.splice(tables.begin(), tables, existing);
+            return tables.front().table;
+        }
+    }
+
+    auto table = std::make_shared<const std::vector<float>>(BuildPhaseTable(taps, cutoff));
+    const std::lock_guard<std::mutex> lock(mutex);
+    const auto existing = find();
+    if (existing != tables.end()) {
+        tables.splice(tables.begin(), tables, existing);
+        return tables.front().table;
+    }
+    // Eviction bounds retained storage; live resamplers retain their own shared ownership.
+    while (!tables.empty() && (tables.size() >= maximumCachedTables ||
+           cachedCoefficients + table->size() > maximumCachedCoefficients)) {
+        cachedCoefficients -= tables.back().table->size();
+        tables.pop_back();
+    }
+    tables.push_front({taps, cutoff, rounding, table});
+    cachedCoefficients += table->size();
+    return table;
+}
+
 void CheckFrameCount(const std::size_t frames)
 {
     if (frames > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
@@ -193,7 +243,7 @@ NativeBatsResampler::NativeBatsResampler(
         throw std::length_error("Native BATS SRC filter exceeds the resource limit");
     taps_ = (static_cast<std::size_t>(estimate) + 15) & ~std::size_t(15);
     const double cutoff = MultiplyFloat64(0.91, DivideFloat64(1.0, ratio));
-    table_ = BuildPhaseTable(taps_, cutoff);
+    table_ = GetBatsPhaseTable(taps_, cutoff);
     capacity_ = std::max(taps_, std::size_t(96)) +
         static_cast<std::size_t>(MultiplyFloat64(step_, 4096.0));
     buffered_ = taps_ / 2 - 1;
@@ -255,7 +305,7 @@ void NativeBatsResampler::Apply(float* const output, const std::size_t frames)
             position_, static_cast<double>(integerPosition)), static_cast<double>(kPhases));
         const std::size_t phase = static_cast<std::size_t>(phasePosition);
         const double fraction = SubtractFloat64(phasePosition, static_cast<double>(phase));
-        const float* const first = table_.data() + phase * taps_;
+        const float* const first = table_->data() + phase * taps_;
         const float* const second = first + taps_;
         const auto interpolate = [this, fraction](const float sum0, const float sum1) {
             const float difference = SubtractFloat32(sum1, sum0);

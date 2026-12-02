@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace catb::aac::recovered {
@@ -40,7 +41,7 @@ private:
     std::size_t capacity_;
     std::size_t buffered_;
     bool finished_ = false;
-    std::vector<float> table_;
+    std::shared_ptr<const std::vector<float>> table_;
     std::vector<std::vector<float>> buffers_;
 };
 
