@@ -102,6 +102,24 @@ void SelectPackedCodebook(const std::uint32_t packedCost,
     *codebookOut = firstCodebook + static_cast<std::int32_t>(lowCostWins);
 }
 
+template <std::int32_t Radix, std::int32_t TupleSize, std::int64_t TableBase>
+std::uint32_t SumPreferredPackedCosts(
+    const void* table, const std::int32_t* values,
+    const std::int32_t count) noexcept
+{
+    std::uint32_t cost = 0;
+    for (std::int64_t index = 0; index < count; index += TupleSize) {
+        std::int64_t tableIndex =
+            static_cast<std::int64_t>(values[index]) * Radix + values[index + 1];
+        if constexpr (TupleSize == 4) {
+            tableIndex = tableIndex * Radix + values[index + 2];
+            tableIndex = tableIndex * Radix + values[index + 3];
+        }
+        cost += ReadExpandedCostDword(table, TableBase + tableIndex * 4);
+    }
+    return cost;
+}
+
 void WritePairRadixAndMagnitudeStatistics(
     const std::int32_t* const values,
     const std::int32_t count,
@@ -600,48 +618,28 @@ void DispatchPamPreferredCodebookCost(
     const std::int32_t selectedMode = mode < 16 ? mode : 16;
 
     if (selectedMode == 1 || selectedMode == 2) {
-        const std::int32_t radix = selectedMode == 1 ? 3 : 5;
-        const std::int64_t tableBase = selectedMode == 1 ? 0xA0 : 0x624;
-        const std::int32_t firstCodebook = selectedMode == 1 ? 1 : 3;
-        std::uint32_t packedCost = 0;
-        for (std::int32_t index = 0; index < count; index += 4) {
-            std::int64_t tableIndex = values[index];
-            tableIndex = tableIndex * radix + values[index + 1];
-            tableIndex = tableIndex * radix + values[index + 2];
-            tableIndex = tableIndex * radix + values[index + 3];
-            packedCost += ReadExpandedCostDword(
-                expandedCostTable, tableBase + tableIndex * 4);
-        }
-        SelectPackedCodebook(packedCost, firstCodebook, costOut, codebookOut);
+        const std::uint32_t packedCost = selectedMode == 1
+            ? SumPreferredPackedCosts<3, 4, 0xA0>(expandedCostTable, values, count)
+            : SumPreferredPackedCosts<5, 4, 0x624>(expandedCostTable, values, count);
+        SelectPackedCodebook(packedCost, selectedMode == 1 ? 1 : 3,
+                             costOut, codebookOut);
         return;
     }
 
     if (selectedMode >= 3 && selectedMode <= 12) {
-        std::int32_t radix;
-        std::int64_t tableBase;
-        std::int32_t firstCodebook;
         if (selectedMode <= 4) {
-            radix = 9;
-            tableBase = 0xBA8;
-            firstCodebook = 5;
+            SelectPackedCodebook(
+                SumPreferredPackedCosts<9, 2, 0xBA8>(expandedCostTable, values, count),
+                5, costOut, codebookOut);
         } else if (selectedMode <= 7) {
-            radix = 15;
-            tableBase = 0xE0C;
-            firstCodebook = 7;
+            SelectPackedCodebook(
+                SumPreferredPackedCosts<15, 2, 0xE0C>(expandedCostTable, values, count),
+                7, costOut, codebookOut);
         } else {
-            radix = 25;
-            tableBase = 0x14B0;
-            firstCodebook = 9;
+            SelectPackedCodebook(
+                SumPreferredPackedCosts<25, 2, 0x14B0>(expandedCostTable, values, count),
+                9, costOut, codebookOut);
         }
-
-        std::uint32_t packedCost = 0;
-        for (std::int32_t index = 0; index < count; index += 2) {
-            const std::int64_t tableIndex =
-                static_cast<std::int64_t>(values[index]) * radix + values[index + 1];
-            packedCost += ReadExpandedCostDword(
-                expandedCostTable, tableBase + tableIndex * 4);
-        }
-        SelectPackedCodebook(packedCost, firstCodebook, costOut, codebookOut);
         return;
     }
 

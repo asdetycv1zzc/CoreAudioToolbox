@@ -4,6 +4,7 @@
 #include "pam_quantization.h"
 #include "detail/portable_numeric.h"
 
+#include <cfloat>
 #include <cstdint>
 #include <cstring>
 // #include <immintrin.h>  // Retained CPU-specific dependency.
@@ -119,7 +120,11 @@ std::int32_t copyFourByteBufferPair(
 
 float multiplyScalar(float source, float multiplier) noexcept
 {
+#if FLT_EVAL_METHOD == 0
+    return source * multiplier;
+#else
     return detail::MultiplyFloat32(source, multiplier);
+#endif
 }
 
 std::int32_t scaleFloatBufferSelectorZero(
@@ -169,7 +174,7 @@ std::int32_t scaleFloatBufferSelectorZero(
                 for (std::uint64_t lane = 0; lane < 8; ++lane)
                     sourceValues[lane] = source[index + lane];
                 for (std::uint64_t lane = 0; lane < 8; ++lane)
-                    products[lane] = detail::MultiplyFloat32(
+                    products[lane] = multiplyScalar(
                         sourceValues[lane], multiplier);
                 for (std::uint64_t lane = 0; lane < 8; ++lane)
                     destination[index + lane] = products[lane];
