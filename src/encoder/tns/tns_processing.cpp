@@ -547,6 +547,8 @@ void normalizeSpectrumPackedDivision(const float* source, float* destination,
                      _mm_mul_ps(reciprocal, _mm_loadu_ps(source + index)));
     }
 #endif
+    if (count < 4)
+        return;
     static constexpr auto reciprocalMantissas = [] {
         std::array<std::uint32_t, 2048> result{};
         for (std::uint32_t bucket = 0; bucket < result.size(); ++bucket) {
@@ -568,23 +570,36 @@ void normalizeSpectrumPackedDivision(const float* source, float* destination,
         return fromBits(reciprocalMantissas[(bits >> 12) & 0x7ffu] |
                         ((253u - exponent) << 23));
     };
+    const auto refinedReciprocal = [estimateReciprocal](const float denominator) noexcept {
+        const float estimate = estimateReciprocal(denominator);
+#if FLT_EVAL_METHOD == 0
+        // One observable store also evaluates refinement for zero denominators.
+        const float product = estimate * denominator;
+        const float error = 1.0f - product;
+        const float correction = error * estimate;
+        const volatile float refined = correction + estimate;
+#else
+        const float error = subtract(1.0f, multiply(estimate, denominator));
+        const float refined = add(multiply(error, estimate), estimate);
+#endif
+        return denominator == 0.0f ? fromBits(0x7149f2cau) : refined;
+    };
+    float floorReciprocal = 0.0f;
+    bool haveFloorReciprocal = false;
     for (std::int32_t index = 0; index < count / 4 * 4; index += 4) {
         float output[4];
         for (int lane = 0; lane < 4; ++lane) {
-            const float denominator = detail::MaxFloat32SecondOnTie(destination[index + lane], floor);
-            const float estimate = estimateReciprocal(denominator);
-#if FLT_EVAL_METHOD == 0
-            // One observable store also evaluates refinement for zero denominators.
-            const float product = estimate * denominator;
-            const float error = 1.0f - product;
-            const float correction = error * estimate;
-            const volatile float refined = correction + estimate;
-#else
-            const float error = subtract(1.0f, multiply(estimate, denominator));
-            const float refined = add(multiply(error, estimate), estimate);
-#endif
-            const float reciprocal = denominator == 0.0f
-                ? fromBits(0x7149f2cau) : refined;
+            // All values clamped to the fixed floor share the same refinement.
+            float reciprocal;
+            if (destination[index + lane] > floor) {
+                reciprocal = refinedReciprocal(destination[index + lane]);
+            } else {
+                if (!haveFloorReciprocal) {
+                    floorReciprocal = refinedReciprocal(floor);
+                    haveFloorReciprocal = true;
+                }
+                reciprocal = floorReciprocal;
+            }
 #if FLT_EVAL_METHOD == 0
             output[lane] = reciprocal * source[index + lane];
 #else

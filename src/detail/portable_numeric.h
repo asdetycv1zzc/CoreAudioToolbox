@@ -1,6 +1,7 @@
 #ifndef CATB_AAC_RECOVERED_DETAIL_PORTABLE_NUMERIC_H
 #define CATB_AAC_RECOVERED_DETAIL_PORTABLE_NUMERIC_H
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -120,6 +121,32 @@ inline float ReciprocalSquareRootFloat32(const float value) noexcept
     return DivideFloat32(1.0f, SquareRootFloat32(value));
 }
 
+constexpr std::uint32_t ReciprocalRootMidpointBits(
+    const std::uint32_t parity, const std::uint32_t bucket) noexcept
+{
+    const std::uint64_t denominator = 2048u >> parity;
+    const std::uint64_t numerator = 2049u + 2u * bucket;
+    const std::uint64_t square = (std::uint64_t{1} << 48) * denominator;
+    const std::uint64_t quotient = square / numerator;
+    std::uint64_t lower = 0;
+    std::uint64_t upper = std::uint64_t{1} << 24;
+    while (lower + 1 < upper) {
+        const std::uint64_t middle = (lower + upper) / 2;
+        if (middle * middle <= quotient)
+            lower = middle;
+        else
+            upper = middle;
+    }
+    // Round the binary32 significand before rounding to the estimate's grid.
+    const std::uint64_t midpoint = 2 * lower + 1;
+    const std::uint64_t boundary = numerator * midpoint * midpoint;
+    if (4 * square > boundary || (4 * square == boundary && (lower & 1u) != 0))
+        ++lower;
+    const std::uint32_t bits = 0x3f000000u +
+        static_cast<std::uint32_t>(lower - (1u << 23));
+    return (bits + 0x400u) & 0xfffff800u;
+}
+
 inline float ReciprocalSquareRootEstimateFloat32(const float value) noexcept
 {
     std::uint32_t inputBits;
@@ -129,16 +156,21 @@ inline float ReciprocalSquareRootEstimateFloat32(const float value) noexcept
         (inputBits & 0x7f800000u) == 0x7f800000u)
         return ReciprocalSquareRootFloat32(value);
 
-    const std::uint32_t midpointBits =
-        (inputBits & 0xffffe000u) | 0x00001000u;
-    float midpoint;
-    std::memcpy(&midpoint, &midpointBits, sizeof(midpoint));
-    volatile float rounded = static_cast<float>(
-        1.0 / std::sqrt(static_cast<double>(midpoint)));
-    const float roundedValue = rounded;
-    std::uint32_t resultBits;
-    std::memcpy(&resultBits, &roundedValue, sizeof(resultBits));
-    resultBits = (resultBits + 0x00000400u) & 0xfffff800u;
+    static constexpr auto midpoints = [] {
+        std::array<std::uint32_t, 2048> result{};
+        for (std::uint32_t parity = 0; parity < 2; ++parity)
+            for (std::uint32_t bucket = 0; bucket < 1024; ++bucket)
+                result[parity * 1024 + bucket] = ReciprocalRootMidpointBits(parity, bucket);
+        return result;
+    }();
+    const std::uint32_t exponent = (inputBits >> 23) & 0xffu;
+    const std::uint32_t normalizedExponent = 128u - (exponent & 1u);
+    const std::int32_t adjustment = (static_cast<std::int32_t>(normalizedExponent) -
+        static_cast<std::int32_t>(exponent)) / 2;
+    const std::uint32_t index = (normalizedExponent - 127u) * 1024u +
+        ((inputBits >> 13) & 0x3ffu);
+    const std::uint32_t resultBits = midpoints[index] +
+        static_cast<std::uint32_t>(adjustment) * 0x800000u;
     float result;
     std::memcpy(&result, &resultBits, sizeof(result));
     return result;
@@ -146,8 +178,8 @@ inline float ReciprocalSquareRootEstimateFloat32(const float value) noexcept
 
 // Scalar model of RCPPS for normalized positive binary32 inputs in [1, 2).
 // Its estimate is constant over 12 discarded input mantissa bits and is
-// rounded to the 12-bit significand grid. The midpoint is evaluated in double
-// and rounded directly to that grid to preserve exact half-way cases.
+// rounded to the 12-bit significand grid. Midpoint reciprocals are generated
+// at compile time using integer division, without floating-point rounding.
 inline float ReciprocalEstimateNormalizedFloat32(const float value) noexcept
 {
     std::uint32_t inputBits;
@@ -155,30 +187,17 @@ inline float ReciprocalEstimateNormalizedFloat32(const float value) noexcept
     if ((inputBits & 0xff800000u) != 0x3f800000u)
         return DivideFloat32(1.0f, value);
 
-    const std::uint32_t midpointBits =
-        (inputBits & 0xfffff000u) | 0x00000800u;
-    float midpoint;
-    std::memcpy(&midpoint, &midpointBits, sizeof(midpoint));
-    const double exact = 1.0 / static_cast<double>(midpoint);
-    const float nearestFloat = static_cast<float>(exact);
-    std::uint32_t nearestBits;
-    std::memcpy(&nearestBits, &nearestFloat, sizeof(nearestBits));
-    std::uint32_t lowerBits = nearestBits & 0xfffff800u;
-    float lowerFloat;
-    std::memcpy(&lowerFloat, &lowerBits, sizeof(lowerFloat));
-    if (static_cast<double>(lowerFloat) > exact) {
-        lowerBits -= 0x00000800u;
-        std::memcpy(&lowerFloat, &lowerBits, sizeof(lowerFloat));
-    }
-    const std::uint32_t upperBits = lowerBits + 0x00000800u;
-    float upperFloat;
-    std::memcpy(&upperFloat, &upperBits, sizeof(upperFloat));
-    const double lowerDistance = exact - static_cast<double>(lowerFloat);
-    const double upperDistance = static_cast<double>(upperFloat) - exact;
-    const std::uint32_t resultBits = upperDistance < lowerDistance ||
-        (upperDistance == lowerDistance &&
-         (lowerBits & 0x00000800u) != 0)
-        ? upperBits : lowerBits;
+    static constexpr auto midpoints = [] {
+        std::array<std::uint32_t, 2048> result{};
+        for (std::uint32_t bucket = 0; bucket < result.size(); ++bucket) {
+            const std::uint32_t divisor = 4097u + 2u * bucket;
+            // Odd divisors exclude half-grid ties in 8192 / midpoint.
+            const std::uint32_t rounded = (0x02000000u + divisor / 2u) / divisor;
+            result[bucket] = 0x3f000000u | ((rounded - 4096u) << 11);
+        }
+        return result;
+    }();
+    const std::uint32_t resultBits = midpoints[(inputBits >> 12) & 0x7ffu];
     float result;
     std::memcpy(&result, &resultBits, sizeof(result));
     return result;
