@@ -78,6 +78,100 @@ std::int32_t ScorePenalty(const void* channel, std::int32_t row,
     return detail::TruncateFloatToInt32(value);
 }
 
+template <bool PackedCandidates>
+std::int32_t FindPamSearchCandidatePathImpl(
+    void* channel, const std::int32_t candidateCount, const float scoreWeight,
+    const std::int32_t* baselineScales, const std::int32_t bandCount) noexcept
+{
+    std::int32_t pathCosts[2][12];
+    for (std::int32_t column = candidateCount; column < 12; ++column) {
+        pathCosts[0][column] = 0x30000000;
+        pathCosts[1][column] = 0x30000000;
+    }
+    std::int32_t current = 0;
+    const std::int32_t baseCost = Read<std::int32_t>(channel, 0x93B0);
+    for (std::int32_t column = 0; column < candidateCount; ++column) {
+        const std::int32_t cost = Read<std::int32_t>(
+            channel, 0x93B0 + CellOffset(0, column));
+        pathCosts[current][column] = Add(Subtract(
+            Subtract(cost, ScorePenalty(channel, 0, column, scoreWeight)),
+            baseCost), 100000);
+    }
+    const auto* const deltaLengths =
+        NativeScaleFactorDeltaTables().bitLengthsAtDeltaZero;
+    for (std::int32_t row = 1; row < bandCount; ++row) {
+        const std::int32_t next = 1 - current;
+        const std::int32_t rowBaseCost = Read<std::int32_t>(
+            channel, 0x93B0 + CellOffset(row, 0));
+        const std::int64_t baselineDelta =
+            static_cast<std::int64_t>(baselineScales[row - 1]) -
+            static_cast<std::int64_t>(baselineScales[row]);
+        std::int32_t transitionLengths[23];
+        if constexpr (PackedCandidates) {
+            // Native 3E7420's 63DB10 pages use 40000000 outside -60..60.
+            // Twelve predecessors share overlapping windows of at most 23 deltas.
+            for (std::int32_t index = 0; index < candidateCount + 11; ++index) {
+                const std::int64_t delta =
+                    baselineDelta + index - candidateCount + 1;
+                transitionLengths[index] = delta < -60 || delta > 60
+                    ? 0x40000000 : deltaLengths[delta];
+            }
+        }
+        for (std::int32_t column = 0; column < candidateCount; ++column) {
+            std::int32_t best = PackedCandidates ? 0x7fffffff : 0x30000000;
+            std::uint8_t predecessor = 0;
+            if constexpr (PackedCandidates) {
+                const auto* const lengths =
+                    transitionLengths + candidateCount - 1 - column;
+                std::int32_t candidateCosts[12];
+                for (std::int32_t prior = 0; prior < 12; ++prior) {
+                    const std::int32_t candidate = Add(
+                        pathCosts[current][prior], lengths[prior]);
+                    candidateCosts[prior] = candidate;
+                    if (candidate < best)
+                        best = candidate;
+                }
+                for (std::int32_t prior = 0; prior < 12; ++prior) {
+                    if (candidateCosts[prior] == best) {
+                        predecessor = static_cast<std::uint8_t>(prior);
+                        break;
+                    }
+                }
+            } else {
+                for (std::int32_t prior = 0; prior < candidateCount; ++prior) {
+                    const std::int64_t delta = baselineDelta + prior - column;
+                    if (delta < -60 || delta > 60)
+                        continue;
+                    const std::int32_t candidate = Add(
+                        pathCosts[current][prior], deltaLengths[delta]);
+                    if (candidate < best) {
+                        best = candidate;
+                        predecessor = static_cast<std::uint8_t>(prior);
+                    }
+                }
+            }
+            const std::int32_t rowCost = Read<std::int32_t>(
+                channel, 0x93B0 + CellOffset(row, column));
+            pathCosts[next][column] = Add(Add(
+                Subtract(best, ScorePenalty(channel, row, column, scoreWeight)),
+                PackedCandidates ? -100000 : 100000), Subtract(rowCost, rowBaseCost));
+            Write(channel,
+                  0x93E0 + static_cast<std::int64_t>(row) * 108 + column,
+                  predecessor);
+        }
+        current = next;
+    }
+    std::int32_t best = 0x7FFFFFFF;
+    std::int32_t selected = 0;
+    for (std::int32_t column = 0; column < candidateCount; ++column) {
+        if (pathCosts[current][column] < best) {
+            best = pathCosts[current][column];
+            selected = column;
+        }
+    }
+    return selected;
+}
+
 }  // namespace
 
 void StorePamSearchCacheColumn(
@@ -177,73 +271,11 @@ std::int32_t FindPamSearchCandidatePath(
     const std::int32_t* baselineScales, const std::int32_t bandCount,
     const std::int32_t cpuSelector) noexcept
 {
-    std::int32_t pathCosts[2][12];
-    for (std::int32_t column = candidateCount; column < 12; ++column) {
-        pathCosts[0][column] = 0x30000000;
-        pathCosts[1][column] = 0x30000000;
-    }
-    std::int32_t current = 0;
-    const std::int32_t baseCost = Read<std::int32_t>(channel, 0x93B0);
-    for (std::int32_t column = 0; column < candidateCount; ++column) {
-        const std::int32_t cost = Read<std::int32_t>(
-            channel, 0x93B0 + CellOffset(0, column));
-        pathCosts[current][column] = Add(Subtract(
-            Subtract(cost, ScorePenalty(channel, 0, column, scoreWeight)),
-            baseCost), 100000);
-    }
-    const auto* const deltaLengths =
-        NativeScaleFactorDeltaTables().bitLengthsAtDeltaZero;
-    for (std::int32_t row = 1; row < bandCount; ++row) {
-        const std::int32_t next = 1 - current;
-        const std::int32_t rowBaseCost = Read<std::int32_t>(
-            channel, 0x93B0 + CellOffset(row, 0));
-        const std::int64_t baselineDelta =
-            static_cast<std::int64_t>(baselineScales[row - 1]) -
-            static_cast<std::int64_t>(baselineScales[row]);
-        for (std::int32_t column = 0; column < candidateCount; ++column) {
-            std::int32_t best = cpuSelector > 0 ? 0x7fffffff : 0x30000000;
-            std::uint8_t predecessor = 0;
-            const std::int32_t priorCount = cpuSelector > 0 ? 12 : candidateCount;
-            for (std::int32_t prior = 0; prior < priorCount; ++prior) {
-                const std::int64_t delta = baselineDelta + prior - column;
-                std::int32_t length;
-                if (delta < -60 || delta > 60) {
-                    if (cpuSelector <= 0)
-                        continue;
-                    length = 0x40000000;
-                } else {
-                    length = deltaLengths[delta];
-                }
-                // 3E7420's four aligned pages at 63DB10 contain the same
-                // -60..60 lengths, surrounded by 40000000 sentinels. The
-                // captured 63DAF8 offsets are {72,207,342,477}; reducing their
-                // twelve candidates in index order preserves its first tie.
-                const std::int32_t candidate = Add(pathCosts[current][prior], length);
-                if (candidate < best) {
-                    best = candidate;
-                    predecessor = static_cast<std::uint8_t>(prior);
-                }
-            }
-            const std::int32_t rowCost = Read<std::int32_t>(
-                channel, 0x93B0 + CellOffset(row, column));
-            pathCosts[next][column] = Add(Add(
-                Subtract(best, ScorePenalty(channel, row, column, scoreWeight)),
-                cpuSelector > 0 ? -100000 : 100000), Subtract(rowCost, rowBaseCost));
-            Write(channel,
-                  0x93E0 + static_cast<std::int64_t>(row) * 108 + column,
-                  predecessor);
-        }
-        current = next;
-    }
-    std::int32_t best = 0x7FFFFFFF;
-    std::int32_t selected = 0;
-    for (std::int32_t column = 0; column < candidateCount; ++column) {
-        if (pathCosts[current][column] < best) {
-            best = pathCosts[current][column];
-            selected = column;
-        }
-    }
-    return selected;
+    if (cpuSelector > 0)
+        return FindPamSearchCandidatePathImpl<true>(channel, candidateCount,
+            scoreWeight, baselineScales, bandCount);
+    return FindPamSearchCandidatePathImpl<false>(channel, candidateCount,
+        scoreWeight, baselineScales, bandCount);
 }
 
 std::int32_t FindPamSearchCandidatePathSelectorZero(

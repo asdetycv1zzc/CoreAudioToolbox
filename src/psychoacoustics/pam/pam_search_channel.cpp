@@ -76,15 +76,13 @@ bool PreparePamSearchInitialDistortionSelectorZero(
     return true;
 }
 
-}  // namespace
-
-bool ComputePamBandDistortions(
+template <bool FourLaneSums>
+bool ComputePamBandDistortionsImpl(
     const float* originalMagnitudes, const std::uint32_t* quantized,
     const float* reconstructionLookup, const void* bandRecords,
     const std::int32_t scaleAnchor, const std::int32_t* bandScales,
     float* distortions, const std::uint32_t activeColumns,
-    const std::uint32_t rowStride, const std::uint32_t rowCount,
-    const std::int32_t cpuSelector) noexcept
+    const std::uint32_t rowStride, const std::uint32_t rowCount) noexcept
 {
     std::uint32_t rowStart = 0;
     std::int32_t lastScale = std::numeric_limits<std::int32_t>::max();
@@ -100,39 +98,58 @@ bool ComputePamBandDistortions(
             }
             const std::size_t recordOffset = static_cast<std::size_t>(band) * 0x28;
             std::uint32_t position = Read<std::uint32_t>(bandRecords, recordOffset);
-            const std::uint32_t end = cpuSelector > 0
+            const std::uint32_t end = FourLaneSums
                 ? position + Read<std::uint32_t>(bandRecords, recordOffset + 4)
                 : Read<std::uint32_t>(bandRecords, recordOffset + 0x28);
             float sum = 0.0f;
-            float laneSums[4] = {};
+            float sum0 = 0.0f;
+            float sum1 = 0.0f;
+            float sum2 = 0.0f;
+            float sum3 = 0.0f;
             do {
-                float errors[4];
-                for (std::uint32_t lane = 0; lane < 4; ++lane) {
-                    const std::uint32_t index = position + lane;
-                    const std::uint32_t quantizedValue = quantized[index];
-                    if (quantizedValue >= kPamLookupTableFloats)
-                        return false;
-                    const float reconstructed = factor *
-                        reconstructionLookup[quantizedValue];
-                    errors[lane] = originalMagnitudes[index] - reconstructed;
-                }
-                if (cpuSelector > 0) {
-                    // Native 4074A0 keeps four running squared-error sums.
-                    for (std::uint32_t lane = 0; lane < 4; ++lane)
-                        laneSums[lane] = laneSums[lane] + errors[lane] * errors[lane];
+                const std::uint32_t index0 = position;
+                const std::uint32_t quantized0 = quantized[index0];
+                if (quantized0 >= kPamLookupTableFloats)
+                    return false;
+                const float reconstructed0 = factor * reconstructionLookup[quantized0];
+                const float error0 = originalMagnitudes[index0] - reconstructed0;
+                const std::uint32_t index1 = position + 1;
+                const std::uint32_t quantized1 = quantized[index1];
+                if (quantized1 >= kPamLookupTableFloats)
+                    return false;
+                const float reconstructed1 = factor * reconstructionLookup[quantized1];
+                const float error1 = originalMagnitudes[index1] - reconstructed1;
+                const std::uint32_t index2 = position + 2;
+                const std::uint32_t quantized2 = quantized[index2];
+                if (quantized2 >= kPamLookupTableFloats)
+                    return false;
+                const float reconstructed2 = factor * reconstructionLookup[quantized2];
+                const float error2 = originalMagnitudes[index2] - reconstructed2;
+                const std::uint32_t index3 = position + 3;
+                const std::uint32_t quantized3 = quantized[index3];
+                if (quantized3 >= kPamLookupTableFloats)
+                    return false;
+                const float reconstructed3 = factor * reconstructionLookup[quantized3];
+                const float error3 = originalMagnitudes[index3] - reconstructed3;
+                if constexpr (FourLaneSums) {
+                    // Native 4074A0 keeps four independent rounding chains.
+                    sum0 = sum0 + error0 * error0;
+                    sum1 = sum1 + error1 * error1;
+                    sum2 = sum2 + error2 * error2;
+                    sum3 = sum3 + error3 * error3;
                 } else {
                     // Native 407290 rounds each four-value group first.
-                    float group = errors[1] * errors[1] + errors[0] * errors[0];
-                    group = group + errors[2] * errors[2];
-                    group = group + errors[3] * errors[3];
+                    float group = error1 * error1 + error0 * error0;
+                    group = group + error2 * error2;
+                    group = group + error3 * error3;
                     sum = sum + group;
                 }
                 position += 4;
             } while (position < end);
-            if (cpuSelector > 0) {
+            if constexpr (FourLaneSums) {
                 // 407638..407644 groups the two pairs before the final add.
-                const float odd = laneSums[3] + laneSums[1];
-                const float even = laneSums[2] + laneSums[0];
+                const float odd = sum3 + sum1;
+                const float even = sum2 + sum0;
                 sum = odd + even;
             }
             distortions[band] = sum * Read<float>(bandRecords, recordOffset + 0x20);
@@ -140,6 +157,25 @@ bool ComputePamBandDistortions(
         rowStart += rowStride;
     }
     return true;
+}
+
+}  // namespace
+
+bool ComputePamBandDistortions(
+    const float* originalMagnitudes, const std::uint32_t* quantized,
+    const float* reconstructionLookup, const void* bandRecords,
+    const std::int32_t scaleAnchor, const std::int32_t* bandScales,
+    float* distortions, const std::uint32_t activeColumns,
+    const std::uint32_t rowStride, const std::uint32_t rowCount,
+    const std::int32_t cpuSelector) noexcept
+{
+    if (cpuSelector > 0)
+        return ComputePamBandDistortionsImpl<true>(originalMagnitudes, quantized,
+            reconstructionLookup, bandRecords, scaleAnchor, bandScales,
+            distortions, activeColumns, rowStride, rowCount);
+    return ComputePamBandDistortionsImpl<false>(originalMagnitudes, quantized,
+        reconstructionLookup, bandRecords, scaleAnchor, bandScales,
+        distortions, activeColumns, rowStride, rowCount);
 }
 
 bool ComputePamBandDistortionsSelectorZero(
