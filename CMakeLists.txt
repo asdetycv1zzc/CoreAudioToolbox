@@ -4,6 +4,8 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     project(catb_aac_recovered LANGUAGES CXX)
 endif()
 include(GNUInstallDirs)
+option(CATB_AAC_NATIVE_ARCH
+    "Optimize the recovered encoder for the build machine CPU" OFF)
 
 add_library(catb_aac_recovered STATIC)
 add_library(catb::aac::recovered ALIAS catb_aac_recovered)
@@ -39,8 +41,10 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         -fwrapv
         -fstrict-aliasing
         -ffp-contract=off
-        -fno-fast-math
     )
+    if(CATB_AAC_NATIVE_ARCH)
+        target_compile_options(catb_aac_recovered PRIVATE -march=native)
+    endif()
 endif()
 
 file(GLOB CATB_AAC_RECOVERED_PUBLIC_HEADERS CONFIGURE_DEPENDS
