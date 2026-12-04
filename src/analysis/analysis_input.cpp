@@ -545,17 +545,24 @@ float sum64(const float* values) noexcept
 {
     // 002360 -> 1E1E0, hint 1: the reached scratch input is 16-byte aligned
     // and has exactly 64 entries. Preserve all 32 accumulators and their fold.
+    const auto sumAdd = [](float first, float second) noexcept {
+#if FLT_EVAL_METHOD == 0
+        return first + second;
+#else
+        return add(first, second);
+#endif
+    };
     float lanes[32]{};
     for (std::size_t index = 0; index < 32; ++index)
-        lanes[index] = add(lanes[index], values[index]);
+        lanes[index] = sumAdd(lanes[index], values[index]);
     for (std::size_t index = 0; index < 32; ++index)
-        lanes[index] = add(lanes[index], values[index + 32]);
+        lanes[index] = sumAdd(lanes[index], values[index + 32]);
     const std::size_t foldOrder[32] = {
         0, 4, 8, 12, 16, 20, 24, 28, 2, 6, 10, 14, 18, 22, 26, 30,
         1, 5, 9, 13, 17, 21, 25, 29, 3, 7, 11, 15, 19, 23, 27, 31};
     float sum = lanes[foldOrder[0]];
     for (std::size_t index = 1; index < 32; ++index)
-        sum = add(sum, lanes[foldOrder[index]]);
+        sum = sumAdd(sum, lanes[foldOrder[index]]);
     return static_cast<float>(0.0 + static_cast<double>(sum));
 }
 
