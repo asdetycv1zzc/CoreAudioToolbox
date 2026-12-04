@@ -3,6 +3,7 @@
 #include "pam_scale_control.h"
 #include "channel_syntax.h"
 
+#include <array>
 #include <cfloat>
 #include <cstddef>
 #include <cstdint>
@@ -78,6 +79,20 @@ std::int32_t ScorePenalty(const void* channel, std::int32_t row,
     return detail::TruncateFloatToInt32(value);
 }
 
+const std::int32_t* PaddedDeltaLengths() noexcept
+{
+    static const auto lengths = [] {
+        std::array<std::int32_t, 167> result;
+        result.fill(0x40000000);
+        const auto* const native =
+            NativeScaleFactorDeltaTables().bitLengthsAtDeltaZero;
+        for (std::int32_t delta = -60; delta <= 60; ++delta)
+            result[83 + delta] = native[delta];
+        return result;
+    }();
+    return lengths.data() + 83;
+}
+
 template <bool PackedCandidates>
 std::int32_t FindPamSearchCandidatePathImpl(
     void* channel, const std::int32_t candidateCount, const float scoreWeight,
@@ -99,6 +114,9 @@ std::int32_t FindPamSearchCandidatePathImpl(
     }
     const auto* const deltaLengths =
         NativeScaleFactorDeltaTables().bitLengthsAtDeltaZero;
+    const std::int32_t* packedLengths = nullptr;
+    if constexpr (PackedCandidates)
+        packedLengths = PaddedDeltaLengths();
     for (std::int32_t row = 1; row < bandCount; ++row) {
         const std::int32_t next = 1 - current;
         const std::int32_t rowBaseCost = Read<std::int32_t>(
@@ -106,23 +124,19 @@ std::int32_t FindPamSearchCandidatePathImpl(
         const std::int64_t baselineDelta =
             static_cast<std::int64_t>(baselineScales[row - 1]) -
             static_cast<std::int64_t>(baselineScales[row]);
-        std::int32_t transitionLengths[23];
+        const std::int32_t* transitionLengths = nullptr;
         if constexpr (PackedCandidates) {
-            // Native 3E7420's 63DB10 pages use 40000000 outside -60..60.
-            // Twelve predecessors share overlapping windows of at most 23 deltas.
-            for (std::int32_t index = 0; index < candidateCount + 11; ++index) {
-                const std::int64_t delta =
-                    baselineDelta + index - candidateCount + 1;
-                transitionLengths[index] = delta < -60 || delta > 60
-                    ? 0x40000000 : deltaLengths[delta];
-            }
+            // Beyond +/-71 every one of the twelve predecessors is a sentinel.
+            const std::int64_t paddedDelta = baselineDelta < -72 ? -72
+                : (baselineDelta > 72 ? 72 : baselineDelta);
+            transitionLengths = packedLengths + paddedDelta;
         }
         for (std::int32_t column = 0; column < candidateCount; ++column) {
             std::int32_t best = PackedCandidates ? 0x7fffffff : 0x30000000;
             std::uint8_t predecessor = 0;
             if constexpr (PackedCandidates) {
                 const auto* const lengths =
-                    transitionLengths + candidateCount - 1 - column;
+                    transitionLengths - column;
                 std::int32_t candidateCosts[12];
                 for (std::int32_t prior = 0; prior < 12; ++prior) {
                     const std::int32_t candidate = Add(
