@@ -1030,9 +1030,15 @@ void ProcessTnsChannelSelectorZero(
         write(window, 0x78, boundaries);
         alignas(16) float localSaved[1024];
         float* const selectedSaved = saveSamples != 0 ? savedSamples : localSaved;
-        std::memmove(selectedSaved, samples, frameBytes);
+        if (saveSamples != 0)
+            std::memmove(selectedSaved, samples, frameBytes);
         float* const windowSaved = selectedSaved + (shortWindow ? sampleOffset : 0);
         float* const windowSamples = samples + (shortWindow ? sampleOffset : 0);
+        const auto saveLocalWindow = [&]() noexcept {
+            if (saveSamples == 0)
+                std::memmove(windowSaved, windowSamples,
+                             shortWindow ? frameBytes >> 3 : frameBytes);
+        };
         const float metric = read<float>(window, 0);
         float factor = fromBits(0x40c00000u);
         bool selected = false;
@@ -1044,6 +1050,7 @@ void ProcessTnsChannelSelectorZero(
                 write(record, 0xc, direction);
                 write(record, 0x10, metric);
                 write(window, 4, std::int32_t{1});
+                saveLocalWindow();
                 filterWindow(windowSamples, window, record);
                 std::int32_t lastBand = read<std::int32_t>(record, 4);
                 if (bandLimit <= lastBand)
@@ -1089,6 +1096,7 @@ void ProcessTnsChannelSelectorZero(
             write(record, 0xc, direction);
             write(record, 0x10, metric);
             write(window, 4, std::int32_t{1});
+            saveLocalWindow();
             filterWindow(windowSamples, window, record);
             std::int32_t lastBand = read<std::int32_t>(record, 4);
             if (bandLimit <= lastBand)
