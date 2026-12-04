@@ -51,8 +51,12 @@ std::uint32_t bitsFromFloat(float value) noexcept
 
 float addFloat32(float first, float second) noexcept
 {
+#if FLT_EVAL_METHOD == 0
+    return first + second;
+#else
     volatile float result = first + second;
     return result;
+#endif
 }
 
 double addFloat64(double first, double second) noexcept
@@ -357,17 +361,29 @@ const float* getHistoryRow(void* history, std::uint32_t index) noexcept
 
 float multiplyFloat32(float first, float second) noexcept
 {
+#if FLT_EVAL_METHOD == 0
+    return first * second;
+#else
     return detail::MultiplyFloat32(first, second);
+#endif
 }
 
 float subtractFloat32(float first, float second) noexcept
 {
+#if FLT_EVAL_METHOD == 0
+    return first - second;
+#else
     return detail::SubtractFloat32(first, second);
+#endif
 }
 
 float divideFloat32(float first, float second) noexcept
 {
+#if FLT_EVAL_METHOD == 0
+    return first / second;
+#else
     return detail::DivideFloat32(first, second);
+#endif
 }
 
 std::uint32_t modelWord(const PsychoacousticModelStaticData& data,
